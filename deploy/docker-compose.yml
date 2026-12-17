@@ -1,0 +1,183 @@
+name: deploy-lab
+
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: "1"
+      INFO: "1"
+      POST: "0"
+      BUILD: "0"
+      COMMIT: "0"
+      CONFIGS: "0"
+      DISTRIBUTION: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      NETWORKS: "0"
+      NODES: "0"
+      PLUGINS: "0"
+      SERVICES: "0"
+      SESSION: "0"
+      SWARM: "0"
+      SYSTEM: "0"
+      TASKS: "0"
+      VOLUMES: "0"
+      AUTH: "0"
+      SECRETS: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  app_blue:
+    image: ${APP_IMAGE_BLUE:-${APP_IMAGE:-ghcr.io/claim237/deploy-lab:local}}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION_BLUE:-${APP_VERSION:-local}}
+    environment:
+      APP_VERSION: ${APP_VERSION_BLUE:-${APP_VERSION:-local}}
+      COLOR: blue
+      DOCKER_PROXY_URL: http://socket-proxy:2375
+      FAIL_HEALTHZ: ${FAIL_HEALTHZ_BLUE:-0}
+    depends_on:
+      - socket-proxy
+    networks:
+      - internal
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+
+  app_green:
+    image: ${APP_IMAGE_GREEN:-${APP_IMAGE:-ghcr.io/claim237/deploy-lab:local}}
+    environment:
+      APP_VERSION: ${APP_VERSION_GREEN:-${APP_VERSION:-local}}
+      COLOR: green
+      DOCKER_PROXY_URL: http://socket-proxy:2375
+      FAIL_HEALTHZ: ${FAIL_HEALTHZ_GREEN:-0}
+    depends_on:
+      - socket-proxy
+    networks:
+      - internal
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:${HTTP_PORT:-8082}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Mount the directory (not a single file) so switch.sh rewrites are visible
+      # inside the container. File bind-mounts keep the old inode after rename/replace.
+      - ./nginx/upstreams:/etc/nginx/upstreams:ro
+    depends_on:
+      - app_blue
+      - app_green
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    profiles: ["obs"]
+    command:
+      - --nginx.scrape-uri=http://nginx:8080/nginx_status
+    depends_on:
+      - nginx
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    user: "101:101"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["obs"]
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    read_only: true
+
+  n8n:
+    image: n8nio/n8n:1.123.102
+    profiles: ["n8n"]
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:${N8N_PORT:-5678}:5678"
+    environment:
+      # Public URL: set N8N_PUBLIC_URL (e.g. Tailscale Serve HTTPS) to drive
+      # WEBHOOK_URL / N8N_EDITOR_BASE_URL. Defaults use TAILSCALE_IP or 127.0.0.1.
+      # Behind Serve set N8N_PROXY_HOPS=1; do not set N8N_SECURE_COOKIE=false.
+      N8N_HOST: ${N8N_HOST:-${TAILSCALE_IP:-127.0.0.1}}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-${N8N_PUBLIC_URL:-http://${TAILSCALE_IP:-127.0.0.1}:${N8N_PORT:-5678}}/}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-${N8N_PUBLIC_URL:-}}
+      N8N_PROXY_HOPS: ${N8N_PROXY_HOPS:-0}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      # n8n ≥1.0: no basic-auth env. Create the owner account on first UI visit
+      # (Tailscale-only bind). Pass webhook secret into the container for workflows.
+      N8N_METRIC_WEBHOOK_SECRET: ${N8N_METRIC_WEBHOOK_SECRET}
+      GENERIC_TIMEZONE: ${TZ:-Asia/Seoul}
+      TZ: ${TZ:-Asia/Seoul}
+      N8N_PAYLOAD_SIZE_MAX: "16"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - prometheus
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/node/.cache
+
+volumes:
+  prometheus_data:
+  n8n_data:
+
+networks:
+  internal:
+    name: deploy-lab_internal
+    driver: bridge
+    internal: false

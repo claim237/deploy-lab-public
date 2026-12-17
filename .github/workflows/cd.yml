@@ -1,0 +1,111 @@
+name: cd
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_sha:
+        description: Git SHA / GHCR image tag to deploy
+        required: false
+        type: string
+      strategy:
+        description: Deploy strategy
+        required: false
+        default: blue-green
+        type: choice
+        options:
+          - blue-green
+          - canary
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: [self-hosted, linux, deploy-lab]
+    steps:
+      - name: Resolve deploy SHA
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.image_sha }}
+          INPUT_STRATEGY: ${{ inputs.strategy }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            SHA="${INPUT_SHA}"
+            if [[ -z "${SHA}" ]]; then
+              SHA="${GITHUB_SHA}"
+            fi
+            STRATEGY="${INPUT_STRATEGY:-blue-green}"
+          else
+            SHA="${RUN_HEAD_SHA}"
+            STRATEGY="blue-green"
+          fi
+          if [[ ! "${SHA}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "invalid sha: ${SHA}" >&2
+            exit 1
+          fi
+          case "${STRATEGY}" in
+            blue-green|canary) ;;
+            *)
+              echo "invalid strategy: ${STRATEGY}" >&2
+              exit 1
+              ;;
+          esac
+          {
+            echo "sha=${SHA}"
+            echo "strategy=${STRATEGY}"
+          } >>"${GITHUB_OUTPUT}"
+          echo "Deploy SHA=${SHA} strategy=${STRATEGY}"
+
+      - name: Checkout deploy SHA
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+
+      - name: Sync deploy files
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          bash deploy/scripts/sync.sh --repo-deploy "${GITHUB_WORKSPACE}/deploy"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy
+        shell: bash
+        env:
+          DEPLOY_SHA: ${{ steps.meta.outputs.sha }}
+          DEPLOY_STRATEGY: ${{ steps.meta.outputs.strategy }}
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          case "${DEPLOY_STRATEGY}" in
+            canary)
+              bash "${DEPLOY_ROOT}/scripts/canary.sh" --sha "${DEPLOY_SHA}"
+              ;;
+            *)
+              bash "${DEPLOY_ROOT}/scripts/deploy.sh" --sha "${DEPLOY_SHA}"
+              ;;
+          esac

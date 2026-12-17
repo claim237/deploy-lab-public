@@ -1,0 +1,90 @@
+name: canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_sha:
+        description: Git SHA / GHCR image tag to canary
+        required: true
+        type: string
+      steps:
+        description: Canary weight steps (comma-separated)
+        required: false
+        default: "10,50,100"
+        type: string
+      bake_seconds:
+        description: Observation window per step (seconds)
+        required: false
+        default: "60"
+        type: string
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  canary:
+    runs-on: [self-hosted, linux, deploy-lab]
+    steps:
+      - name: Resolve deploy SHA
+        id: meta
+        shell: bash
+        env:
+          INPUT_SHA: ${{ inputs.image_sha }}
+          INPUT_STEPS: ${{ inputs.steps }}
+          INPUT_BAKE: ${{ inputs.bake_seconds }}
+        run: |
+          set -euo pipefail
+          SHA="${INPUT_SHA}"
+          if [[ ! "${SHA}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+            echo "invalid sha: ${SHA}" >&2
+            exit 1
+          fi
+          STEPS="${INPUT_STEPS:-10,50,100}"
+          BAKE="${INPUT_BAKE:-60}"
+          if [[ ! "${BAKE}" =~ ^[0-9]+$ ]]; then
+            echo "invalid bake_seconds: ${BAKE}" >&2
+            exit 1
+          fi
+          {
+            echo "sha=${SHA}"
+            echo "steps=${STEPS}"
+            echo "bake=${BAKE}"
+          } >>"${GITHUB_OUTPUT}"
+
+      - name: Checkout deploy SHA
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+
+      - name: Sync deploy files
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          bash deploy/scripts/sync.sh --repo-deploy "${GITHUB_WORKSPACE}/deploy"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Canary deploy
+        shell: bash
+        env:
+          DEPLOY_SHA: ${{ steps.meta.outputs.sha }}
+          CANARY_STEPS: ${{ steps.meta.outputs.steps }}
+          CANARY_BAKE_SECONDS: ${{ steps.meta.outputs.bake }}
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          bash "${DEPLOY_ROOT}/scripts/canary.sh" \
+            --sha "${DEPLOY_SHA}" \
+            --steps "${CANARY_STEPS}" \
+            --bake-seconds "${CANARY_BAKE_SECONDS}"

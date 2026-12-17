@@ -1,0 +1,17 @@
+[Unit]
+Description=deploy-lab host temperature/disk Discord monitor
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ghdeploy
+Group=ghdeploy
+Environment=DEPLOY_ROOT=/opt/deploy-lab
+WorkingDirectory=/opt/deploy-lab
+ExecStart=/opt/deploy-lab/scripts/host-monitor.sh
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/deploy-lab

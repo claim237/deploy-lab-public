@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>deploy-lab · 홈서버 상태</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a222c;
+      --text: #e7ecf1;
+      --muted: #93a0ad;
+      --line: #2b3642;
+      --blue: #2f6fed;
+      --green: #1f9d6a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      background:
+        radial-gradient(1200px 600px at 10% -10%, color-mix(in srgb, var(--accent) 28%, transparent), transparent),
+        linear-gradient(160deg, #10161d, #0b1015 55%, #121a22);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    body.color-blue { --accent: var(--blue); }
+    body.color-green { --accent: var(--green); }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 3rem;
+    }
+    .banner {
+      border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+      background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .banner h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.6rem;
+      letter-spacing: -0.02em;
+    }
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.25rem;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    h2 {
+      margin: 1.75rem 0 0.75rem;
+      font-size: 1.1rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--panel);
+    }
+    th, td {
+      text-align: left;
+      padding: 0.7rem 0.8rem;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.92rem;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 0.75rem;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 0.9rem 1rem;
+    }
+    .stat .label { color: var(--muted); font-size: 0.8rem; }
+    .stat .value { font-size: 1.35rem; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+    .error {
+      margin-top: 0.75rem;
+      color: #ffb4a8;
+      font-size: 0.9rem;
+    }
+    .foot {
+      margin-top: 2rem;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body class="color-{{ color }}">
+  <main>
+    <section class="banner">
+      <h1>홈서버 상태 대시보드</h1>
+      <div class="meta">
+        <span>배포 슬롯 <span class="pill">{{ color }}</span></span>
+        <span>VERSION <strong>{{ version }}</strong></span>
+      </div>
+    </section>
+
+    <h2>호스트 리소스</h2>
+    <div class="grid">
+      <div class="stat">
+        <div class="label">CPU</div>
+        <div class="value">{{ "%.1f"|format(status.host.cpu_percent) }}%</div>
+      </div>
+      <div class="stat">
+        <div class="label">메모리</div>
+        <div class="value">{{ "%.1f"|format(status.host.mem_percent) }}%</div>
+      </div>
+      <div class="stat">
+        <div class="label">디스크</div>
+        <div class="value">{{ "%.1f"|format(status.host.disk_percent) }}%</div>
+      </div>
+    </div>
+
+    <h2>Docker 컨테이너</h2>
+    {% if status.docker_error %}
+      <p class="error">Docker 프록시 조회 실패: {{ status.docker_error }}</p>
+    {% endif %}
+    <table>
+      <thead>
+        <tr>
+          <th>이름</th>
+          <th>이미지</th>
+          <th>상태</th>
+          <th>업타임</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in status.containers %}
+        <tr>
+          <td>{{ c.name }}</td>
+          <td>{{ c.image }}</td>
+          <td>{{ c.state }}</td>
+          <td>{{ c.uptime }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4">표시할 컨테이너가 없습니다.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <p class="foot">
+      JSON: <a href="/api/status" style="color: var(--accent)">/api/status</a> ·
+      헬스: <a href="/healthz" style="color: var(--accent)">/healthz</a> ·
+      메트릭: <a href="/metrics" style="color: var(--accent)">/metrics</a>
+    </p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,34 @@
+name: rollback
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: [self-hosted, linux, deploy-lab]
+    steps:
+      - name: Checkout main (scripts fallback)
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Sync deploy scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          bash deploy/scripts/sync.sh --repo-deploy "${GITHUB_WORKSPACE}/deploy"
+
+      - name: Rollback to previous color
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/deploy-lab}"
+          bash "${DEPLOY_ROOT}/scripts/rollback.sh"

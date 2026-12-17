@@ -1,0 +1,11 @@
+[Unit]
+Description=Run deploy-lab host monitor every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=1min
+Unit=deploy-lab-host-monitor.service
+
+[Install]
+WantedBy=timers.target

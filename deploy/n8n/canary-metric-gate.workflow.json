@@ -1,0 +1,155 @@
+{
+  "name": "deploy-lab canary metric gate",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "canary-metric-gate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh-trigger",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "deploy-lab-canary-metric-gate"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.headers['x-deploy-lab-secret'] || $json.headers['X-Deploy-Lab-Secret']}}",
+              "value2": "={{$env.N8N_METRIC_WEBHOOK_SECRET}}"
+            }
+          ]
+        }
+      },
+      "id": "if-secret",
+      "name": "Check Secret",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"pass\": false, \"reason\": \"unauthorized\" } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "resp-unauth",
+      "name": "Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [440, 160]
+    },
+    {
+      "parameters": {
+        "url": "http://prometheus:9090/api/v1/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "=sum(rate(deploy_lab_errors_total{color=\"{{$json.body.color}}\"}[2m])) / clamp_min(sum(rate(deploy_lab_requests_total{color=\"{{$json.body.color}}\"}[2m])), 0.001)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "prom-err",
+      "name": "Prometheus Error Rate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, -40]
+    },
+    {
+      "parameters": {
+        "url": "http://prometheus:9090/api/v1/query",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "=histogram_quantile(0.95, sum(rate(deploy_lab_request_latency_seconds_bucket{color=\"{{$('Webhook').item.json.body.color}}\"}[2m])) by (le)) * 1000"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "prom-p95",
+      "name": "Prometheus P95",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, -40]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $('Webhook').first().json.body || {};\nconst maxErr = Number(body.max_error_rate ?? 0.05);\nconst maxP95 = Number(body.max_p95_ms ?? 500);\n\nfunction scalar(nodeName) {\n  try {\n    const items = $(nodeName).all();\n    if (!items || items.length === 0) return 0;\n    const result = items[0].json?.data?.result;\n    if (!Array.isArray(result) || result.length === 0) return 0;\n    const v = result[0]?.value?.[1];\n    const n = Number(v);\n    return Number.isFinite(n) ? n : 0;\n  } catch (e) {\n    return 0;\n  }\n}\n\nconst errorRate = scalar('Prometheus Error Rate');\nconst p95 = scalar('Prometheus P95');\nconst pass = errorRate <= maxErr && p95 <= maxP95;\nconst reason = pass ? 'ok' : 'threshold_exceeded';\nreturn [{ json: { pass, reason, error_rate: errorRate, p95_ms: p95 } }];"
+      },
+      "id": "eval",
+      "name": "Evaluate Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, -40]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"pass\": Boolean($json.pass), \"reason\": String($json.reason || \"ok\"), \"error_rate\": $json.error_rate, \"p95_ms\": $json.p95_ms } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "resp-ok",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1100, -40]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Check Secret", "type": "main", "index": 0 }]]
+    },
+    "Check Secret": {
+      "main": [
+        [{ "node": "Prometheus Error Rate", "type": "main", "index": 0 }],
+        [{ "node": "Unauthorized", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prometheus Error Rate": {
+      "main": [[{ "node": "Prometheus P95", "type": "main", "index": 0 }]]
+    },
+    "Prometheus P95": {
+      "main": [[{ "node": "Evaluate Gate", "type": "main", "index": 0 }]]
+    },
+    "Evaluate Gate": {
+      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {},
+  "versionId": "2"
+}
